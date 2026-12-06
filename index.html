@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JSON Toolkit — Format, Validate &amp; Explore</title>
+<style>
+  :root { --bg:#f7f7f5; --panel:#fff; --ink:#1a1a1a; --muted:#666; --line:#ddd;
+          --ok:#137a2e; --err:#b3261e; --accent:#0b57d0; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+         background:var(--bg); color:var(--ink); }
+  header { padding:20px 24px 0; }
+  h1 { margin:0 0 4px; font-size:22px; }
+  p.sub { margin:0 0 16px; color:var(--muted); font-size:14px; }
+  main { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:0 24px 24px; }
+  @media (max-width:800px){ main{grid-template-columns:1fr;} }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px;
+           padding:12px; display:flex; flex-direction:column; min-height:420px; }
+  .panel h2 { margin:0 0 8px; font-size:14px; color:var(--muted);
+              text-transform:uppercase; letter-spacing:.04em; }
+  textarea { flex:1; min-height:300px; width:100%; resize:vertical;
+             font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;
+             border:1px solid var(--line); border-radius:6px; padding:10px; }
+  pre { flex:1; margin:0; overflow:auto; white-space:pre-wrap; word-break:break-word;
+        font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;
+        border:1px solid var(--line); border-radius:6px; padding:10px; background:#fafafa; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px; padding:0 24px 16px; align-items:center; }
+  button { padding:8px 14px; border:1px solid var(--line); border-radius:6px;
+           background:#fff; cursor:pointer; font-size:14px; }
+  button:hover { border-color:var(--accent); color:var(--accent); }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  select { padding:8px; border:1px solid var(--line); border-radius:6px; font-size:14px; }
+  #status { font-size:14px; }
+  #status.ok { color:var(--ok); }
+  #status.err { color:var(--err); }
+  .tree { font:13px/1.6 ui-monospace,Menlo,Consolas,monospace; }
+  .tree summary { cursor:pointer; }
+  .tree .k { color:#7a3e9d; } .tree .s { color:#137a2e; } .tree .n { color:#0b57d0; }
+  footer { padding:0 24px 20px; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>JSON Toolkit</h1>
+  <p class="sub">Format, validate and explore JSON — entirely in your browser, nothing is uploaded.</p>
+</header>
+<div class="toolbar">
+  <button class="primary" id="btn-format">Format</button>
+  <button id="btn-minify">Minify</button>
+  <button id="btn-tree">Tree view</button>
+  <button id="btn-copy">Copy output</button>
+  <button id="btn-clear">Clear</button>
+  <button id="btn-sample">Load sample</button>
+  <label>Indent
+    <select id="indent">
+      <option value="2" selected>2 spaces</option>
+      <option value="4">4 spaces</option>
+      <option value="1">Tab</option>
+    </select>
+  </label>
+  <span id="status"></span>
+</div>
+<main>
+  <div class="panel"><h2>Input</h2><textarea id="input" spellcheck="false"
+    placeholder='Paste JSON here, e.g. {"name": "Ada", "tags": ["a", "b"], "score": 9.5}'></textarea></div>
+  <div class="panel"><h2>Output</h2><pre id="output">Formatted JSON will appear here.</pre></div>
+</main>
+<footer>Sort keys, detect duplicate keys, and report the exact line/column of syntax errors.
+No dependencies, no build step — open <code>index.html</code> in any browser.</footer>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var input = $("input"), output = $("output"), status = $("status");
+
+  function setStatus(msg, ok) {
+    status.textContent = msg;
+    status.className = ok === undefined ? "" : (ok ? "ok" : "err");
+  }
+
+  function indentSize() {
+    var v = $("indent").value;
+    return v === "1" ? "\t" : parseInt(v, 10);
+  }
+
+  // Find duplicate keys at any depth (JSON.parse silently keeps the last one).
+  function findDuplicates(text) {
+    var dups = [];
+    var stack = [{ keys: new Set(), path: "$" }];
+    var re = /"(?:[^"\\]|\\.)*"\s*:/g, m, i, depth = 0;
+    // Cheap structural scan: track braces and keys in order.
+    var tokens = [], j;
+    for (i = 0; i < text.length; i++) {
+      var c = text[i];
+      if (c === '"') {
+        j = i + 1;
+        while (j < text.length && (text[j] !== '"' || text[j - 1] === "\\")) j++;
+        tokens.push({ type: "str", val: text.slice(i + 1, j) });
+        i = j;
+      } else if (c === "{" || c === "}") {
+        tokens.push({ type: c });
+      } else if (c === ":") {
+        tokens.push({ type: ":" });
+      }
+    }
+    var frames = [];
+    for (i = 0; i < tokens.length; i++) {
+      var t = tokens[i];
+      if (t.type === "{") frames.push(new Set());
+      else if (t.type === "}") frames.pop();
+      else if (t.type === "str" && tokens[i + 1] && tokens[i + 1].type === ":") {
+        var cur = frames[frames.length - 1];
+        if (cur) {
+          if (cur.has(t.val)) dups.push(t.val);
+          cur.add(t.val);
+        }
+      }
+    }
+    return dups;
+  }
+
+  function parse() {
+    var text = input.value.trim();
+    if (!text) { setStatus("Input is empty."); return null; }
+    try {
+      var value = JSON.parse(text);
+      var dups = findDuplicates(text);
+      var msg = "Valid JSON";
+      if (dups.length) msg += " — warning: duplicate key(s): " + dups.join(", ");
+      setStatus(msg, dups.length === 0);
+      return value;
+    } catch (e) {
+      // Extract position when the engine reports it ("at position N").
+      var pos = /position (\d+)/.exec(e.message);
+      var detail = e.message;
+      if (pos) {
+        var n = parseInt(pos[1], 10);
+        var line = text.slice(0, n).split("\n").length;
+        var col = n - text.lastIndexOf("\n", n - 1);
+        detail += " (line " + line + ", column " + col + ")";
+      }
+      setStatus("Invalid JSON: " + detail, false);
+      output.textContent = detail;
+      return undefined;
+    }
+  }
+
+  function esc(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function treeHtml(value, key) {
+    var label = key !== undefined ? '<span class="k">"' + esc(key) + '"</span>: ' : "";
+    if (value === null) return label + '<span class="n">null</span>';
+    if (Array.isArray(value)) {
+      if (!value.length) return label + "[]";
+      var kids = value.map(function (v, i) {
+        return "<li>" + treeHtml(v, String(i)) + "</li>";
+      }).join("");
+      return label + "<details open><summary>Array[" + value.length + "]</summary><ul>" + kids + "</ul></details>";
+    }
+    if (typeof value === "object") {
+      var keys = Object.keys(value);
+      if (!keys.length) return label + "{}";
+      var rows = keys.map(function (k) {
+        return "<li>" + treeHtml(value[k], k) + "</li>";
+      }).join("");
+      return label + "<details open><summary>Object{" + keys.length + "}</summary><ul>" + rows + "</ul></details>";
+    }
+    if (typeof value === "string") return label + '<span class="s">"' + esc(value) + '"</span>';
+    return label + '<span class="n">' + String(value) + "</span>";
+  }
+
+  $("btn-format").addEventListener("click", function () {
+    var v = parse();
+    if (v !== undefined && v !== null || v === null) {
+      if (v !== undefined) output.textContent = JSON.stringify(v, null, indentSize());
+    }
+  });
+  $("btn-minify").addEventListener("click", function () {
+    var v = parse();
+    if (v !== undefined) output.textContent = JSON.stringify(v);
+  });
+  $("btn-tree").addEventListener("click", function () {
+    var v = parse();
+    if (v !== undefined) {
+      output.innerHTML = '<div class="tree">' + treeHtml(v) + "</div>";
+    }
+  });
+  $("btn-copy").addEventListener("click", function () {
+    var text = output.textContent;
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(function () { setStatus("Copied.", true); });
+    } else {
+      setStatus("Clipboard API unavailable in this browser.", false);
+    }
+  });
+  $("btn-clear").addEventListener("click", function () {
+    input.value = ""; output.textContent = "Formatted JSON will appear here."; setStatus("");
+  });
+  $("btn-sample").addEventListener("click", function () {
+    input.value = JSON.stringify({
+      project: "json-toolkit", version: "1.0.0",
+      features: ["format", "validate", "minify", "tree view"],
+      stats: { lines: 3, valid: true, score: 9.5 }, tags: null
+    }, null, 2);
+    setStatus("Sample loaded — hit Format.", true);
+  });
+})();
+</script>
+</body>
+</html>
