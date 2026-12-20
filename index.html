@@ -59,6 +59,7 @@
       <option value="1">Tab</option>
     </select>
   </label>
+  <label><input type="checkbox" id="sort-keys"> Sort keys</label>
   <span id="status"></span>
 </div>
 <main>
@@ -146,6 +147,25 @@ No dependencies, no build step — open <code>index.html</code> in any browser.<
     }
   }
 
+  // Return a copy with object keys sorted A–Z at every depth.
+  // Array order is meaningful in JSON, so arrays keep their order;
+  // only the objects inside them are sorted.
+  function sortKeys(value) {
+    if (Array.isArray(value)) return value.map(sortKeys);
+    if (value !== null && typeof value === "object") {
+      var out = {};
+      Object.keys(value).sort().forEach(function (k) {
+        out[k] = sortKeys(value[k]);
+      });
+      return out;
+    }
+    return value;
+  }
+
+  function maybeSort(value) {
+    return $("sort-keys").checked ? sortKeys(value) : value;
+  }
+
   function esc(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
@@ -174,18 +194,16 @@ No dependencies, no build step — open <code>index.html</code> in any browser.<
 
   $("btn-format").addEventListener("click", function () {
     var v = parse();
-    if (v !== undefined && v !== null || v === null) {
-      if (v !== undefined) output.textContent = JSON.stringify(v, null, indentSize());
-    }
+    if (v !== undefined) output.textContent = JSON.stringify(maybeSort(v), null, indentSize());
   });
   $("btn-minify").addEventListener("click", function () {
     var v = parse();
-    if (v !== undefined) output.textContent = JSON.stringify(v);
+    if (v !== undefined) output.textContent = JSON.stringify(maybeSort(v));
   });
   $("btn-tree").addEventListener("click", function () {
     var v = parse();
     if (v !== undefined) {
-      output.innerHTML = '<div class="tree">' + treeHtml(v) + "</div>";
+      output.innerHTML = '<div class="tree">' + treeHtml(maybeSort(v)) + "</div>";
     }
   });
   $("btn-copy").addEventListener("click", function () {
