@@ -35,10 +35,18 @@ function loadPage() {
   // (e.g. the checkbox) before the script first touches them.
   ["input", "output", "status", "indent", "sort-keys", "btn-format",
    "btn-minify", "btn-tree", "btn-copy", "btn-clear", "btn-sample",
+   "btn-download", "btn-theme",
   ].forEach(element);
 
+  const rootAttrs = {};
   const sandbox = {
-    document: { getElementById: element },
+    document: {
+      getElementById: element,
+      documentElement: {
+        setAttribute(k, v) { rootAttrs[k] = v; },
+        getAttribute(k) { return rootAttrs[k]; },
+      },
+    },
     navigator: {},
     console,
   };
